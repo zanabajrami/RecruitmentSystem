@@ -51,6 +51,13 @@ class RoleChecker:
         return current_user
 
 
+def require_roles(allowed_roles: List[str]):
+    """
+    Helper dependency function for role-based authorization.
+    """
+    return RoleChecker(allowed_roles)
+
+
 def get_job_repository(db: Session = Depends(get_db)) -> JobRepository:
     return JobRepository(db)
 
