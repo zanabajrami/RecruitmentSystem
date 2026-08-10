@@ -1,75 +1,77 @@
 import httpx
 from typing import Optional, Dict
+from datetime import datetime, timedelta
 import re
 
 class CurrencyService:
-    # Third-party API URL to fetch real-time exchange rates based on EUR
     API_URL = "https://open.er-api.com/v6/latest/EUR"
+    _cached_rates: Optional[Dict[str, float]] = None
+    _last_fetched: Optional[datetime] = None
+    CACHE_DURATION = timedelta(hours=1)
 
-    @staticmethod
-    async def get_exchange_rates() -> Optional[Dict[str, float]]:
+    @classmethod
+    async def get_exchange_rates(cls) -> Dict[str, float]:
         """
-        Asynchronously fetches live exchange rates from the external API.
-        Returns a dictionary of rates or None if the request fails.
+        Asynchronously fetches exchange rates with in-memory caching (1 hour TTL)
+        to optimize performance and avoid rate limits.
         """
+        now = datetime.utcnow()
+        if cls._cached_rates and cls._last_fetched and (now - cls._last_fetched < cls.CACHE_DURATION):
+            return cls._cached_rates
+
         try:
             async with httpx.AsyncClient(timeout=5.0) as client:
-                response = await client.get(CurrencyService.API_URL)
+                response = await client.get(cls.API_URL)
                 if response.status_code == 200:
-                    return response.json().get("rates", {})
-                return None
+                    rates = response.json().get("rates", {})
+                    if rates:
+                        cls._cached_rates = rates
+                        cls._last_fetched = now
+                        return cls._cached_rates
         except Exception:
-            return None
+            pass
+
+        # Fallback values if API is unreachable and no cache exists
+        return cls._cached_rates or {"EUR": 1.0, "USD": 1.08, "ALL": 102.50}
 
     @staticmethod
     def clean_and_convert_salary(salary_str: Optional[str], rates: Optional[Dict[str, float]]) -> Dict[str, str]:
         """
-        Parses, cleans, and converts a salary string (single value or range) 
-        into multiple dynamically converted currencies (USD, ALL) based on EUR.
+        Parses, cleans, and converts a salary string into multiple currencies.
         """
-        # Initialize default responses
         result = {
             "EUR": salary_str if salary_str else "N/A", 
             "USD": "N/A", 
             "ALL": "N/A"
         }
         
-        # Guard clause if no input or rates are provided
         if not salary_str or not rates:
             return result
 
-        # Remove alphabetic characters and whitespace using regex, keeping numbers and dashes
-        clean_str = re.sub(r'[a-zA-Z\s]+', '', salary_str).strip()
+        # Keep numbers, dashes, and decimal separators
+        clean_str = re.sub(r'[^0-9\.-]', '', salary_str.replace(',', '')).strip()
         if not clean_str:
             return result
 
         try:
-            # Handle salary ranges (e.g., "2500-3000")
             if "-" in clean_str:
                 parts = clean_str.split("-")
                 min_salary = float(parts[0].strip())
                 max_salary = float(parts[1].strip())
 
                 if "USD" in rates:
-                    usd_min = min_salary * rates['USD']
-                    usd_max = max_salary * rates['USD']
-                    result["USD"] = f"{usd_min:.2f}-{usd_max:.2f}"
-                    
+                    result["USD"] = f"{min_salary * rates['USD']:.2f}-{max_salary * rates['USD']:.2f}"
                 if "ALL" in rates:
-                    all_min = min_salary * rates['ALL']
-                    all_max = max_salary * rates['ALL']
-                    result["ALL"] = f"{all_min:.2f}-{all_max:.2f}"
+                    result["ALL"] = f"{min_salary * rates['ALL']:.2f}-{max_salary * rates['ALL']:.2f}"
 
-            # Handle single salary values (e.g., "2500")
             else:
                 base_salary = float(clean_str)
                 if "USD" in rates:
                     result["USD"] = f"{base_salary * rates['USD']:.2f}"
                 if "ALL" in rates:
                     result["ALL"] = f"{base_salary * rates['ALL']:.2f}"
-                    
-        except ValueError:
-            # Fallback gracefully if float conversion fails
+
+        except (ValueError, IndexError):
             pass
 
         return result

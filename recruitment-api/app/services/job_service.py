@@ -1,4 +1,3 @@
-import asyncio
 from typing import List, Optional
 from app.schemas.job import JobCreate, JobUpdate
 from app.repositories.job_repository import JobRepository
@@ -13,13 +12,19 @@ class JobService:
         """
         self.job_repo = job_repo
 
-    def create_new_job(self, job_in: JobCreate) -> Job:
+    async def _attach_converted_salaries(self, jobs: List[Job]) -> List[Job]:
+        rates = await CurrencyService.get_exchange_rates()
+        for job in jobs:
+            job.converted_salaries = CurrencyService.clean_and_convert_salary(job.salary, rates)
+        return jobs
+
+    async def create_new_job(self, job_in: JobCreate) -> Job:
         db_job = self.job_repo.create(job_in)
-        rates = asyncio.run(CurrencyService.get_exchange_rates())
+        rates = await CurrencyService.get_exchange_rates()
         db_job.converted_salaries = CurrencyService.clean_and_convert_salary(db_job.salary, rates)
         return db_job
 
-    def get_filtered_jobs(
+    async def get_filtered_jobs(
         self,
         search: Optional[str] = None,
         location: Optional[str] = None,
@@ -34,22 +39,19 @@ class JobService:
             skip=skip,
             limit=limit
         )
-        rates = asyncio.run(CurrencyService.get_exchange_rates())
-        for job in jobs:
-            job.converted_salaries = CurrencyService.clean_and_convert_salary(job.salary, rates)
-        return jobs
+        return await self._attach_converted_salaries(jobs)
 
-    def get_job_by_id(self, job_id: int) -> Optional[Job]:
+    async def get_job_by_id(self, job_id: int) -> Optional[Job]:
         job = self.job_repo.get_by_id(job_id)
         if job:
-            rates = asyncio.run(CurrencyService.get_exchange_rates())
+            rates = await CurrencyService.get_exchange_rates()
             job.converted_salaries = CurrencyService.clean_and_convert_salary(job.salary, rates)
         return job
 
-    def update_job(self, job_id: int, job_in: JobUpdate) -> Optional[Job]:
+    async def update_job(self, job_id: int, job_in: JobUpdate) -> Optional[Job]:
         updated_job = self.job_repo.update(job_id, job_in)
         if updated_job:
-            rates = asyncio.run(CurrencyService.get_exchange_rates())
+            rates = await CurrencyService.get_exchange_rates()
             updated_job.converted_salaries = CurrencyService.clean_and_convert_salary(updated_job.salary, rates)
         return updated_job
 
