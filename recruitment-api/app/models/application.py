@@ -17,7 +17,7 @@ class Application(Base):
     experience_years = Column(Integer, nullable=True)
     notes = Column(Text, nullable=True)
 
-    # AI screening metrics (KËTO DUAJSHIN TË SHTOHEN)
+    # AI screening metrics
     ai_match_score = Column(String(50), nullable=True)
     recommendation = Column(Text, nullable=True)
 
