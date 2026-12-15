@@ -1,7 +1,8 @@
 from fastapi import Depends, HTTPException, status
 from fastapi.security import OAuth2PasswordBearer
-from jose import jwt, JWTError
+from jose import JWTError, jwt
 from sqlalchemy.orm import Session
+
 from app.core.config import settings
 from app.core.security import verify_password
 from app.database.session import SessionLocal
@@ -11,6 +12,7 @@ from app.schemas.user import TokenData
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl=f"{settings.API_V1_STR}/auth/login")
 
+
 def get_db():
     db = SessionLocal()
     try:
@@ -18,13 +20,16 @@ def get_db():
     finally:
         db.close()
 
+
 class AuthService:
     @staticmethod
-    def authenticate_user(db: Session, email: str, password: str) -> User:
-        user = UserRepository.get_by_email(db, email)
+    def authenticate_user(db: Session, email: str, password: str):
+        user_repo = UserRepository(db)
+        user = user_repo.get_by_email(email)
         if not user or not verify_password(password, user.hashed_password):
             return False
         return user
+
 
 def get_current_user(db: Session = Depends(get_db), token: str = Depends(oauth2_scheme)) -> User:
     credentials_exception = HTTPException(
@@ -40,8 +45,9 @@ def get_current_user(db: Session = Depends(get_db), token: str = Depends(oauth2_
         token_data = TokenData(email=email)
     except JWTError:
         raise credentials_exception
-        
-    user = UserRepository.get_by_email(db, email=token_data.email)
+
+    user_repo = UserRepository(db)
+    user = user_repo.get_by_email(email=token_data.email)
     if user is None:
         raise credentials_exception
     return user
