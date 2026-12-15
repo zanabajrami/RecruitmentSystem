@@ -1,16 +1,18 @@
-from typing import Generator, List
+from typing import Generator, List, Optional
 from fastapi import Depends, HTTPException, status
 from fastapi.security import OAuth2PasswordBearer
 from sqlalchemy.orm import Session
 
+from app.core.security import verify_token
 from app.database.session import SessionLocal
+from app.models.user import User
+from app.repositories.agent_repository import AgentRepository
+from app.repositories.application import ApplicationRepository
 from app.repositories.job_repository import JobRepository
 from app.repositories.user import UserRepository
+from app.services.ai_service import AIService
 from app.services.job_service import JobService
 from app.services.user_service import UserService
-from app.services.ai_service import AIService
-from app.models.user import User
-from app.core.security import verify_token 
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/v1/auth/login")
 
@@ -31,10 +33,33 @@ def get_current_user(token: str = Depends(oauth2_scheme), db: Session = Depends(
             detail="Token i pavlefshëm ose i skaduar.",
             headers={"WWW-Authenticate": "Bearer"},
         )
-    user_id = payload.get("sub")
-    user = db.query(User).filter(User.id == user_id).first()
+
+    sub = payload.get("sub")
+    if not sub:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Token i pavlefshëm.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    user_repo = UserRepository(db)
+    user: Optional[User] = None
+
+    if isinstance(sub, str) and "@" in sub:
+        user = user_repo.get_by_email(email=sub)
+    else:
+        try:
+            user = user_repo.get_by_id(user_id=int(sub))
+        except (TypeError, ValueError):
+            user = user_repo.get_by_email(email=str(sub))
+
     if not user:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Përdoruesi nuk u gjet.")
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Përdoruesi nuk u gjet ose token-i është i pavlefshëm.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
     return user
 
 
@@ -46,15 +71,13 @@ class RoleChecker:
         if current_user.role not in self.allowed_roles:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail="Nuk keni leje për të kryer këtë veprim."
+                detail="Nuk keni leje për të kryer këtë veprim.",
             )
         return current_user
 
 
 def require_roles(allowed_roles: List[str]):
-    """
-    Helper dependency function for role-based authorization.
-    """
+    """Helper dependency function for role-based authorization."""
     return RoleChecker(allowed_roles)
 
 
@@ -72,6 +95,16 @@ def get_user_repository(db: Session = Depends(get_db)) -> UserRepository:
 
 def get_user_service(repo: UserRepository = Depends(get_user_repository)) -> UserService:
     return UserService(repo)
+
+
+def get_application_repository(db: Session = Depends(get_db)) -> ApplicationRepository:
+    """Provide an ApplicationRepository instance bound to the current DB session."""
+    return ApplicationRepository(db)
+
+
+def get_agent_repository(db: Session = Depends(get_db)) -> AgentRepository:
+    """Provide an AgentRepository instance bound to the current DB session."""
+    return AgentRepository(db)
 
 
 def get_ai_service(db: Session = Depends(get_db)) -> AIService:
