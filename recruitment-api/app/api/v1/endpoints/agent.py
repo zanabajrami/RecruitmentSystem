@@ -1,4 +1,3 @@
-import asyncio
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
 from pydantic_ai.exceptions import ModelUnavailableError
@@ -13,7 +12,8 @@ from app.models.user import User
 from app.repositories.agent_repository import AgentRepository
 from app.repositories.application import ApplicationRepository
 from app.repositories.job_repository import JobRepository
-from app.services.recruiter_agent import AgentDeps, AgentResponseSchema, recruiter_agent
+from app.services.recruiter_agent import AgentDeps, AgentResponseSchema
+from app.services.recruiter_graph import run_recruiter_graph
 
 router = APIRouter(tags=["AI Agent"])
 
@@ -31,20 +31,6 @@ class ConfirmActionRequest(BaseModel):
     action: str = Field(..., description="Confirmed action string, e.g. 'DELETE_JOB:4'")
 
 
-async def _run_agent_with_retry(prompt: str, deps: AgentDeps, max_retries: int = 3):
-    """Retry transient 503 model unavailability errors before failing the request."""
-    for attempt in range(1, max_retries + 1):
-        try:
-            return await recruiter_agent.run(prompt, deps=deps)
-        except ModelUnavailableError:
-            if attempt == max_retries:
-                raise HTTPException(
-                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                    detail="AI model is temporarily experiencing high demand. Please try again in a moment.",
-                )
-            await asyncio.sleep(1.5 * attempt)
-
-
 @router.post("/chat", response_model=AgentResponseSchema)
 async def chat_with_agent(
     payload: AgentChatRequest,
@@ -53,29 +39,28 @@ async def chat_with_agent(
     agent_repo: AgentRepository = Depends(get_agent_repository),
     current_user: User = Depends(get_current_user),
 ):
-    """Send a message to the AI recruiter agent with persistent session memory and tools."""
-    history_records = agent_repo.get_session_history(
-        user_id=current_user.id,
-        session_id=payload.session_id,
-        limit=8,
-    )
-    history_text = "\n".join(f"{msg.role.upper()}: {msg.content}" for msg in history_records)
-
-    prompt = (
-        f"Conversation history:\n{history_text}\n\nCurrent user message: {payload.message}"
-        if history_text
-        else payload.message
-    )
-
+    """Send a message to the AI recruiter agent backed by LangGraph + Supabase memory."""
     deps = AgentDeps(
         job_repo=job_repo,
         app_repo=app_repo,
         current_user_id=current_user.id,
         user_role=current_user.role,
     )
-    result = await _run_agent_with_retry(prompt, deps=deps)
-    output: AgentResponseSchema = result.output
 
+    try:
+        output = await run_recruiter_graph(
+            user_id=current_user.id,
+            session_id=payload.session_id,
+            message=payload.message,
+            deps=deps,
+        )
+    except ModelUnavailableError:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="AI model is temporarily experiencing high demand. Please try again in a moment.",
+        )
+
+    # Keep MySQL audit/history log in sync
     agent_repo.save_message(current_user.id, payload.session_id, "user", payload.message)
     agent_repo.save_message(current_user.id, payload.session_id, "assistant", output.reply)
 
