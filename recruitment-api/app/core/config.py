@@ -18,7 +18,10 @@ class Settings(BaseSettings):
     # AI Agent Configuration
     AI_PROVIDER: str = "gemini"
     GEMINI_API_KEY: str = ""
-    GEMINI_MODEL: str = "gemini-2.5-flash"
+    GEMINI_MODEL: str = "gemini-3.5-flash-lite"
+
+    # Supabase PostgreSQL for LangGraph agent memory
+    SUPABASE_DB_URL: str = ""
 
     # CORS Configuration
     # Allows requests from specified origins or fallback to local origins
@@ -44,5 +47,6 @@ class Settings(BaseSettings):
         # Ignores unknown environment variables in .env without raising validation errors
         extra="ignore",
     )
+
 
 settings = Settings()
