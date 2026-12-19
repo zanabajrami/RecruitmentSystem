@@ -1,11 +1,12 @@
 import asyncio
 from typing import Annotated, List, Optional, TypedDict
-from langchain_core.messages import AnyMessage, HumanMessage, AIMessage
-from langgraph.graph import StateGraph, START, END
+
+from langchain_core.messages import AIMessage, AnyMessage, HumanMessage
+from langgraph.graph import END, START, StateGraph
 from langgraph.graph.message import add_messages
 from pydantic_ai.exceptions import ModelUnavailableError
 
-from app.services.agent_memory import get_postgres_checkpointer
+from app.services.agent_memory import get_async_postgres_checkpointer
 from app.services.recruiter_agent import AgentDeps, AgentResponseSchema, recruiter_agent
 
 
@@ -38,8 +39,10 @@ async def _run_pydantic_agent_with_retry(
 def _build_prompt_from_state(state: RecruiterGraphState) -> str:
     """Format recent conversation messages into a clean prompt for the agent."""
     recent_messages = state.get("messages", [])[-10:]
-    if len(recent_messages) <= 1:
-        return recent_messages[-1].content if recent_messages else ""
+    if not recent_messages:
+        return ""
+    if len(recent_messages) == 1:
+        return str(recent_messages[-1].content)
 
     history_lines = []
     for msg in recent_messages[:-1]:
@@ -48,7 +51,9 @@ def _build_prompt_from_state(state: RecruiterGraphState) -> str:
 
     current_message = recent_messages[-1].content
     return (
-        f"Conversation history:\n" + "\n".join(history_lines) + f"\n\nCurrent user message: {current_message}"
+        "Conversation history:\n"
+        + "\n".join(history_lines)
+        + f"\n\nCurrent user message: {current_message}"
     )
 
 
@@ -102,7 +107,7 @@ async def run_recruiter_graph(
     thread_id = f"user:{user_id}:session:{session_id}"
     config = {"configurable": {"thread_id": thread_id}}
 
-    with get_postgres_checkpointer() as checkpointer:
+    async with get_async_postgres_checkpointer() as checkpointer:
         graph = workflow.compile(checkpointer=checkpointer)
         final_state = await graph.ainvoke(
             {"messages": [HumanMessage(content=message)]},
