@@ -13,6 +13,7 @@ from app.repositories.user import UserRepository
 from app.services.ai_service import AIService
 from app.services.job_service import JobService
 from app.services.user_service import UserService
+from app.repositories.agent_audit_repository import AgentAuditRepository
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/v1/auth/login")
 
@@ -109,3 +110,7 @@ def get_agent_repository(db: Session = Depends(get_db)) -> AgentRepository:
 
 def get_ai_service(db: Session = Depends(get_db)) -> AIService:
     return AIService(db)
+
+def get_agent_audit_repository(db: Session = Depends(get_db)) -> AgentAuditRepository:
+    """Provide an AgentAuditRepository instance bound to the current DB session."""
+    return AgentAuditRepository(db)
