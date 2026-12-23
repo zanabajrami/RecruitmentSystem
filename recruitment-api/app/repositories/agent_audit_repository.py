@@ -1,3 +1,5 @@
+from typing import List, Optional
+
 from sqlalchemy.orm import Session
 
 from app.models.agent_audit_log import AgentAuditLog
@@ -31,3 +33,26 @@ class AgentAuditRepository:
         self.db.commit()
         self.db.refresh(log)
         return log
+
+    def list_logs(
+        self,
+        *,
+        actor_user_id: Optional[int] = None,
+        status: Optional[str] = None,
+        session_id: Optional[str] = None,
+        limit: int = 50,
+    ) -> List[AgentAuditLog]:
+        query = self.db.query(AgentAuditLog)
+
+        if actor_user_id is not None:
+            query = query.filter(AgentAuditLog.actor_user_id == actor_user_id)
+        if status:
+            query = query.filter(AgentAuditLog.status == status)
+        if session_id:
+            query = query.filter(AgentAuditLog.session_id == session_id)
+
+        bounded_limit = min(max(limit, 1), 200)
+        return query.order_by(AgentAuditLog.id.desc()).limit(bounded_limit).all()
+
+    def list_by_user(self, actor_user_id: int, limit: int = 50) -> List[AgentAuditLog]:
+        return self.list_logs(actor_user_id=actor_user_id, limit=limit)

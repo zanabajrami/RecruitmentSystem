@@ -1,7 +1,8 @@
-from typing import Optional
+from datetime import datetime
+from typing import List, Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 from pydantic_ai.exceptions import ModelUnavailableError
 
 from app.core.dependencies import (
@@ -30,10 +31,30 @@ class AgentChatRequest(BaseModel):
 
 
 class ConfirmActionRequest(BaseModel):
-    """Request payload for confirming a human-in-the-loop critical action."""
+    """Request payload for confirming or rejecting a human-in-the-loop critical action."""
 
-    action: str = Field(..., description="Confirmed action string, e.g. 'DELETE_JOB:4'")
+    action: str = Field(..., description="Action string, e.g. 'DELETE_JOB:4'")
     session_id: Optional[str] = Field(default=None, description="Optional session identifier for audit trail")
+    decision: Literal["confirm", "reject"] = Field(
+        default="confirm",
+        description="Whether to execute ('confirm') or cancel ('reject') the pending action",
+    )
+
+
+class AuditLogResponse(BaseModel):
+    """Serialized audit log entry."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    actor_user_id: int
+    actor_role: str
+    session_id: Optional[str] = None
+    thread_id: Optional[str] = None
+    action: str
+    status: str
+    details: Optional[str] = None
+    created_at: datetime
 
 
 @router.post("/chat", response_model=AgentResponseSchema)
@@ -79,7 +100,7 @@ def confirm_agent_action(
     audit_repo: AgentAuditRepository = Depends(get_agent_audit_repository),
     current_user: User = Depends(get_current_user),
 ):
-    """Execute a critical action only after explicit human confirmation."""
+    """Execute or reject a critical action after explicit human confirmation."""
     role_value = getattr(current_user.role, "value", current_user.role)
     thread_id = (
         f"user:{current_user.id}:session:{payload.session_id}"
@@ -101,6 +122,21 @@ def confirm_agent_action(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Insufficient permissions to execute this action.",
         )
+
+    if payload.decision == "reject":
+        audit_repo.create_log(
+            actor_user_id=current_user.id,
+            actor_role=str(role_value),
+            action=payload.action,
+            status="rejected",
+            session_id=payload.session_id,
+            thread_id=thread_id,
+            details="Cancelled by user after HITL confirmation prompt.",
+        )
+        return {
+            "status": "rejected",
+            "message": f"Action '{payload.action}' was cancelled without changes.",
+        }
 
     if not payload.action.startswith("DELETE_JOB:"):
         audit_repo.create_log(
@@ -179,3 +215,38 @@ def confirm_agent_action(
         "status": "success",
         "message": f"Job listing with ID {job_id} has been deleted after confirmation.",
     }
+
+
+@router.get("/audit-logs", response_model=List[AuditLogResponse])
+def get_audit_logs(
+    actor_user_id: Optional[int] = None,
+    status_filter: Optional[str] = None,
+    session_id: Optional[str] = None,
+    limit: int = 50,
+    audit_repo: AgentAuditRepository = Depends(get_agent_audit_repository),
+    current_user: User = Depends(get_current_user),
+):
+    """List agent audit logs (admin only)."""
+    role_value = getattr(current_user.role, "value", current_user.role)
+    if role_value != "admin":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only admin can view all agent audit logs.",
+        )
+
+    return audit_repo.list_logs(
+        actor_user_id=actor_user_id,
+        status=status_filter,
+        session_id=session_id,
+        limit=limit,
+    )
+
+
+@router.get("/audit-logs/me", response_model=List[AuditLogResponse])
+def get_my_audit_logs(
+    limit: int = 50,
+    audit_repo: AgentAuditRepository = Depends(get_agent_audit_repository),
+    current_user: User = Depends(get_current_user),
+):
+    """List agent audit logs for the authenticated user."""
+    return audit_repo.list_by_user(actor_user_id=current_user.id, limit=limit)
