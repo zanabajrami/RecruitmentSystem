@@ -1,17 +1,21 @@
 # Git
 .git
-.gitignore
 
 # Environments
 venv/
 .venv/
 env/
 
-# Python Cache
+# Python Cache & Tests
 __pycache__/
 *.pyc
 *.pyo
 *.pyd
+.pytest_cache/
+
+# Logs & Local DB
+*.log
+recruitment.db
 
 # IDE Settings
 .vscode/
